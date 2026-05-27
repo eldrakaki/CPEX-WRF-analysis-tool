@@ -1,0 +1,215 @@
+PEX_WRF_ANALYSIS
+
+Modular Python framework for collocating WRF / WRF-Chem simulations with HALO observations and producing optimized scientific analysis outputs.
+
+The framework is designed for:
+- dust-cloud interaction studies
+- HALO lidar analysis
+- hydrometeor diagnostics
+- RHi/RHw analysis
+- HPC workflows
+- large WRF datasets
+
+Outputs:
+- `.npz`
+- `.zarr`
+
+while maintaining compatibility with reduced WRF NetCDF files.
+
+---
+
+# Directory Structure
+
+```text
+CPEX_WRF_ANALYSIS/
+│
+├── config/
+│   └── paths.py
+│
+├── functions/
+│   ├── wrf_halo_functions.py
+│   ├── io_utils.py
+│   ├── diagnostics.py
+│   └── plotting.py
+│
+├── scripts/
+│   ├── run_hydrometeor_analysis.py
+│   ├── run_rhi_analysis.py
+│   └── run_dust_analysis.py
+│
+├── outputs/
+│   ├── npz/
+│   ├── zarr/
+│   └── figures/
+│
+└── logs/
+# Requirements
+
+conda create -n env python=3.11
+conda activate env
+
+conda install -c conda-forge \
+numpy \
+xarray \
+netcdf4 \
+wrf-python \
+h5py \
+matplotlib \
+pandas \
+zarr \
+dask
+
+# Configuration
+
+All paths are controlled from:
+
+```text
+config/paths.py
+```
+
+This allows the framework to be portable between:
+- local machines
+- HPC systems
+- different experiments
+- different users
+
+---
+
+# Example `config/paths.py`
+
+```python
+from pathlib import Path
+
+# =========================================================
+# PROJECT ROOT
+# =========================================================
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+# =========================================================
+# INPUT DATA
+# =========================================================
+
+# Reduced WRF output directory
+MODEL_DIR = Path(
+    "/path/to/ANALYSIS_REDUCED"
+)
+
+# HALO observations
+HALO_DIR = Path(
+    "/path/to/HALO"
+)
+
+# =========================================================
+# OUTPUT DIRECTORIES
+# =========================================================
+
+OUTPUT_DIR = PROJECT_ROOT / "outputs"
+
+NPZ_DIR = OUTPUT_DIR / "npz"
+
+ZARR_DIR = OUTPUT_DIR / "zarr"
+
+FIG_DIR = OUTPUT_DIR / "figures"
+
+# =========================================================
+# LOGS
+# =========================================================
+
+LOG_DIR = PROJECT_ROOT / "logs"
+
+# =========================================================
+# CREATE DIRECTORIES AUTOMATICALLY
+# =========================================================
+
+for directory in [
+    OUTPUT_DIR,
+    NPZ_DIR,
+    ZARR_DIR,
+    FIG_DIR,
+    LOG_DIR,
+]:
+    directory.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+```
+
+---
+
+# Why This Is Better
+
+Using `pathlib` makes the framework:
+- portable
+- cleaner
+- OS-independent
+- easier to maintain
+
+Instead of hardcoding:
+
+```python
+"/work2/pa21/eldrak/..."
+```
+
+the framework now automatically builds paths relative to the project root.
+
+---
+
+# Usage Inside Scripts
+
+Example:
+
+```python
+from config.paths import (
+    MODEL_DIR,
+    HALO_DIR,
+    NPZ_DIR,
+    ZARR_DIR
+)
+```
+
+Then:
+
+```python
+halofiles = sorted(
+    HALO_DIR.glob("*.h5")
+)
+```
+
+and:
+
+```python
+npz_file = NPZ_DIR / f"hydro_{date}.npz"
+
+zarr_file = ZARR_DIR / f"hydro_{date}.zarr"
+```
+
+---
+
+# Running The Framework
+
+Move to project directory:
+
+```bash
+cd CPEX_WRF_ANALYSIS
+```
+
+Run:
+
+```bash
+python scripts/run_hydrometeor_analysis.py
+```
+
+You only need to edit:
+
+```text
+config/paths.py
+```
+
+when changing:
+- experiment
+- machine
+- data location
+- output location
+
+Everything else remains unchanged.
