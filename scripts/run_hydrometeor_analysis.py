@@ -16,28 +16,27 @@ from functions.io_utils import (
     save_npz,
     save_zarr
 )
+#==============================================
+#     CASES / PATHS                                    
+#==============================================
+from config.cases import MODEL_CASES, FLIGHT_CASES
+from config.paths import HALO_DIR, NPZ_DIR, ZARR_DIR
 
-from config.cases import CASES
+FLIGHT_NAME = "CPEX_20220909"
+MODEL_NAME = "BIGGS"
 
-# =========================================================
-# PATHS
-# =========================================================
-from config.paths import (
-    HALO_DIR,
-    NPZ_DIR,
-    ZARR_DIR
-)
+FLIGHT = FLIGHT_CASES[FLIGHT_NAME]
+MODEL = MODEL_CASES[MODEL_NAME]
 
+RUN_DATE = FLIGHT["date"]
+RUN_DATE_TAG = FLIGHT["date_tag"]
+DATE_LABEL = FLIGHT["date_label"]
 
-CASE_NAME = "CPEX_20220909_BIGGS"
-CASE = CASES[CASE_NAME]
+CASE_LABEL = MODEL["label"]
+MODEL_DIR = MODEL["model_dir"]
 
-RUN_DATE = CASE["date"]          # 2022-09-09
-RUN_DATE_TAG = CASE["date_tag"]  # 20220909
-CASE_LABEL = CASE["case_label"]
-MODEL_DIR = CASE["model_dir"]
-
-print("CASE =", CASE_NAME)
+print("FLIGHT =", FLIGHT_NAME)
+print("MODEL =", MODEL_NAME)
 print("MODEL_DIR =", MODEL_DIR)
 print("RUN_DATE =", RUN_DATE)
 print("HALO_DIR =", HALO_DIR)
@@ -46,7 +45,7 @@ print("ZARR_DIR =", ZARR_DIR)
 # =========================================================
 # VARIABLES
 # =========================================================
-
+ 
 WRF_VARIABLES = [
 
     "QCLOUD",
@@ -99,12 +98,8 @@ for halofile in halofiles:
          run_date=RUN_DATE,
     )
 
-    npz_file = (
-    f"{NPZ_DIR}/hydro_{date}.npz"
-	)
-    zarr_file = (
-    f"{ZARR_DIR}/hydro_{date}.zarr"
-    )
+    npz_file = NPZ_DIR / f"hydro_{DATE_LABEL}_{CASE_LABEL}.npz"
+    zarr_file = ZARR_DIR / f"hydro_{DATE_LABEL}_{CASE_LABEL}.zarr"
 
     save_npz(npz_file, result)
 
