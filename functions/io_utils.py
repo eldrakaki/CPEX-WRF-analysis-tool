@@ -16,20 +16,38 @@ def save_npz(filepath, data_dict):
 
 def save_zarr(filepath, data_dict):
 
-    ds = xr.Dataset()
+    import numpy as np
+    import xarray as xr
+
+    time = np.asarray(data_dict["time_datetime"], dtype="datetime64[ns]")
+    time_timestamp = np.asarray(data_dict["time_timestamp"], dtype="float64")
+
+    z_lidar = np.asarray(data_dict["z_lidar"])
+    height = z_lidar[0, :] if z_lidar.ndim == 2 else z_lidar
+
+    ds = xr.Dataset(
+        coords={
+            "time": ("time", time),
+            "height": ("height", height),
+        }
+    )
+
+    ds["time_timestamp"] = (
+        ("time",),
+        time_timestamp
+    )
 
     for key, value in data_dict.items():
 
-        if key == "time_datetime":
+        if key in ["time_datetime", "time_timestamp"]:
             continue
 
-        if isinstance(value, np.ndarray):
+        value = np.asarray(value)
 
-            if value.ndim == 2:
+        if value.ndim == 2:
+            ds[key] = (
+                ("time", "height"),
+                value.astype("float32")
+            )
 
-                ds[key] = (
-                    ("time", "height"),
-                    value
-                )
-
-    ds.to_zarr(filepath, mode='w')
+    ds.to_zarr(filepath, mode="w")

@@ -4,7 +4,7 @@ import h5py
 import numpy as np
 
 from datetime import datetime, timedelta
-
+from pathlib import Path
 from netCDF4 import Dataset
 from wrf import (
     getvar,
@@ -34,6 +34,7 @@ def extract_and_format_date(filename):
         return formatted_date, reference_date_str
 
     return None, None
+
 
 
 # =========================================================
@@ -112,25 +113,18 @@ def read_halo_file(halofilepath, reference_date_str):
 # =========================================================
 # MAIN COLLOCATION ENGINE
 # =========================================================
-
-
 def collocate_variables(
     halofilepath,
     modeldir,
     reference_date_str,
     wrf_variables,
-    wrf_start_date
+    run_date=None,
 ):
-
-    halo = read_halo_file(
-        halofilepath,
-        reference_date_str
-    )
+    halo = read_halo_file(halofilepath, reference_date_str)
 
     lat = halo["lat"]
     lon = halo["lon"]
     alt = halo["alt"]
-
     converted_dates = halo["time"]
     z_lidar = halo["z_lidar"]
 
@@ -139,88 +133,142 @@ def collocate_variables(
         for t in converted_dates
     ]
 
-    output = {}
-
-    for var in wrf_variables:
-
-        output[var] = []
-
+    output = {var: [] for var in wrf_variables}
     output["time_datetime"] = []
+    output["time_timestamp"] = []
     output["lat"] = []
     output["lon"] = []
     output["z_lidar"] = []
 
-    for lati, loni, alti, wrf_time, obs_time in zip(
-        lat,
-        lon,
-        alt,
-        modeltime,
-        converted_dates
-    ):
+    # group observation indices by WRF model hour
+    unique_times = sorted(set(modeltime))
 
-        wrf_timestamp = (
-            f"{wrf_start_date}_"
-            f"{wrf_time.strftime('%H_%M_%S')}"
-        )
+    for wrf_time in unique_times:
+
+        if run_date is None:
+               wrf_date = wrf_time.strftime("%Y-%m-%d")
+        else:
+               wrf_date = run_date
 
         wrf_file = (
-            f"{modeldir}/wrfout_d01_{wrf_timestamp}"
-        )
-        print("Looking for:", wrf_file)
-        ncfile = Dataset(wrf_file)
-
-        xy = ll_to_xy(
-            ncfile,
-            lati,
-            loni,
-            as_int=True
+            Path(modeldir)
+            / f"wrfout_d01_{wrf_date}_{wrf_time.strftime('%H_%M_%S')}"
         )
 
-        z_model = getvar(
-            ncfile,
-            "z"
-        )[:, xy[1], xy[0]].values
+        print("Opening WRF file once:", wrf_file)
 
+        ncfile = Dataset(str(wrf_file))
+
+        z_all = getvar(ncfile, "z")
+
+        # optional cache variables once per wrfout
+        var_cache = {}
         for var in wrf_variables:
+            var_cache[var] = getvar(ncfile, var)
 
-            wrf_data = getvar(
+        indices = [
+            i for i, t in enumerate(modeltime)
+            if t == wrf_time
+        ]
+
+
+        halo_times_for_file = [
+            converted_dates[i].strftime("%Y-%m-%d %H:%M:%S")
+        for i in indices
+        ]
+
+        print("----------------------------------------")
+        print(f"WRF file: {wrf_file}")
+        print(f"Number of HALO points: {len(indices)}")
+        print(f"HALO time range: {halo_times_for_file[0]} → {halo_times_for_file[-1]}")
+        print("----------------------------------------")
+
+        for i in indices:
+
+            lati = lat[i]
+            loni = lon[i]
+            alti = alt[i]
+            obs_time = converted_dates[i]
+
+            xy = ll_to_xy(
                 ncfile,
-                var
-            )[:, xy[1], xy[0]]
-
-            interp_data = interp1d(
-                wrf_data,
-                z_model,
-                z_lidar
+                lati,
+                loni,
+                as_int=True
             )
 
-            interp_data = mask_above_alt(
-                interp_data,
-                alti,
-                z_lidar,
-                z_model[0]
+            mcoordinates = xy_to_ll(
+                ncfile,
+                xy[0],
+                xy[1]
             )
 
-            output[var].append(interp_data)
+            z_model = z_all[:, xy[1], xy[0]].values
 
-        output["time_datetime"].append(obs_time)
+            for var in wrf_variables:
 
-        output["lat"].append(
-            np.full_like(z_lidar, lati)
-        )
+                wrf_column = var_cache[var][:, xy[1], xy[0]]
 
-        output["lon"].append(
-            np.full_like(z_lidar, loni)
-        )
+                interp_data = interp1d(
+                    wrf_column,
+                    z_model,
+                    z_lidar
+                )
+                # Convert RH fractions to %
+                if var in ["RHI_MORR", "RHW_MORR"]:
+                  interp_data = interp_data * 100.0         
+                
+                ice_number_vars = [
+                    "NICE_IMC_MORR",
+                    "NICE_IMM_MORR",
+                    "NICE_DEP_MORR",
+                    "NICE_CONT_MORR",
+                    "QNICE",
+                    "QNRAIN",
+                    "QNSNOW"
+                    "QNGRAUPEL"
+                ]
+                if var in ice_number_vars:
+                   interp_data = interp_data * rho # #/m3
 
-        output["z_lidar"].append(z_lidar)
+                hydro_vars = [
+                     "QCLOUD",
+                     "QRAIN",
+                     "QICE",
+                     "QSNOW",
+                     "QGRAUP",
+                     "QHAIL",
+                ]
+                if var in hydro_vars:
+                   interp_data = interp_data * rho * 1000 # g/m3
+                interp_data = mask_above_alt(
+                    interp_data,
+                    alti,
+                    z_lidar,
+                    z_model[0]
+                )
+
+                output[var].append(interp_data)
+
+            output["time_datetime"].append(obs_time)
+            output["time_timestamp"].append(obs_time.timestamp())
+            output["lat"].append(
+                np.full_like(z_lidar, float(mcoordinates[0]))
+            )
+
+            output["lon"].append(
+                np.full_like(z_lidar, float(mcoordinates[1]))
+            )
+
+            output["z_lidar"].append(z_lidar)
 
         ncfile.close()
 
     for key in output:
-
-        if key != "time_datetime":
-
+        if key == "time_datetime":
+            output[key] = np.array(output[key], dtype="datetime64[ns]")
+        elif key == "time_timestamp":
+            output[key] = np.array(output[key], dtype="float64")
+        else:
             output[key] = np.array(output[key])
-
     return output

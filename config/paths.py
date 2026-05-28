@@ -1,43 +1,45 @@
-# =========================================================
-# MODEL PATHS
-# =========================================================
-
-MODEL_DIR = (
-    "/mnt/nas2/PSD_ON_SOURCE/IN_PARAM/POST_PROC/data/"
-    "MODEL/36h_forecast_b3h_spec_nudging/biggs/"
-    "ANALYSIS_REDUCED"
-)
+from pathlib import Path
 
 # =========================================================
-# HALO DATA
+# PROJECT ROOT
 # =========================================================
 
-HALO_DIR = (
-    "/mnt/nas2/PSD_ON_SOURCE/"
-    "IN_PARAM/POST_PROC/data/HALO"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+# =========================================================
+# INPUT DATA
+# =========================================================
+
+HALO_DIR = Path(
+    "/mnt/nas2/PSD_ON_SOURCE/IN_PARAM/POST_PROC/data/HALO"
 )
 
 # =========================================================
 # OUTPUTS
 # =========================================================
 
-OUTPUT_BASE = (
-    "/mnt/nas2/PSD_ON_SOURCE/IN_PARAM/POST_PROC/"
-    "codes/CPEX_WRF_ANALYSIS/outputs"
-)
+OUTPUT_DIR = PROJECT_ROOT / "outputs"
 
-NPZ_DIR = f"{OUTPUT_BASE}/npz"
+NPZ_DIR = OUTPUT_DIR / "npz"
 
-ZARR_DIR = f"{OUTPUT_BASE}/zarr"
+ZARR_DIR = OUTPUT_DIR / "zarr"
 
-FIG_DIR = f"{OUTPUT_BASE}/figures"
+FIG_DIR = OUTPUT_DIR / "figures"
+
+LOG_DIR = PROJECT_ROOT / "logs"
 
 # =========================================================
-# LOGS
+# CREATE DIRECTORIES
 # =========================================================
 
-LOG_DIR = (
-     "/mnt/nas2/PSD_ON_SOURCE/IN_PARAM/POST_PROC/"
-     "codes/CPEX_WRF_ANALYSIS/"    
-     "logs"
-)
+for directory in [
+    OUTPUT_DIR,
+    NPZ_DIR,
+    ZARR_DIR,
+    FIG_DIR,
+    LOG_DIR,
+]:
+    directory.mkdir(
+        parents=True,
+        exist_ok=True
+    )
