@@ -18,23 +18,31 @@ from functions.io_utils import (
 )
 
 from config.cases import CASES
-CASE_NAME = "020922"
-
-CASE = CASES[CASE_NAME]
-
-MODEL_DIR = CASE["model_dir"]
-
-WRF_START_DATE = CASE["wrf_start_date"]
 
 # =========================================================
 # PATHS
 # =========================================================
 from config.paths import (
-    MODEL_DIR,
     HALO_DIR,
     NPZ_DIR,
     ZARR_DIR
 )
+
+
+CASE_NAME = "CPEX_20220909_BIGGS"
+CASE = CASES[CASE_NAME]
+
+RUN_DATE = CASE["date"]          # 2022-09-09
+RUN_DATE_TAG = CASE["date_tag"]  # 20220909
+CASE_LABEL = CASE["case_label"]
+MODEL_DIR = CASE["model_dir"]
+
+print("CASE =", CASE_NAME)
+print("MODEL_DIR =", MODEL_DIR)
+print("RUN_DATE =", RUN_DATE)
+print("HALO_DIR =", HALO_DIR)
+print("NPZ_DIR =", NPZ_DIR)
+print("ZARR_DIR =", ZARR_DIR)
 # =========================================================
 # VARIABLES
 # =========================================================
@@ -68,25 +76,28 @@ WRF_VARIABLES = [
 # MAIN LOOP
 # =========================================================
 
-halofiles = sorted(
-    glob.glob(f"{HALO_DIR}/*.h5")
-)
+halofiles = sorted(HALO_DIR.glob(f"*{RUN_DATE_TAG}*.h5"))
+
+if not halofiles:
+    raise FileNotFoundError(f"No HALO files found for {RUN_DATE_TAG} in {HALO_DIR}")
 
 for halofile in halofiles:
 
     print(f"\nProcessing {halofile}")
 
     date, ref_date = extract_and_format_date(
-        halofile
+        str(halofile)
     )
 
+
+
     result = collocate_variables(
-        halofilepath=halofile,
-        modeldir=MODEL_DIR,
-        reference_date_str=ref_date,
-        wrf_variables=WRF_VARIABLES,
-        wrf_start_date=WRF_START_DATE
-    )    
+         halofilepath=str(halofile),
+         modeldir=MODEL_DIR,
+         reference_date_str=f"{RUN_DATE} 00:00:00",
+         wrf_variables=WRF_VARIABLES,
+         run_date=RUN_DATE,
+    )
 
     npz_file = (
     f"{NPZ_DIR}/hydro_{date}.npz"
