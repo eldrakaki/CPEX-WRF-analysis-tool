@@ -36,7 +36,6 @@ def extract_and_format_date(filename):
     return None, None
 
 
-
 # =========================================================
 # TIME ROUNDING
 # =========================================================
@@ -111,6 +110,66 @@ def read_halo_file(halofilepath, reference_date_str):
 
 
 # =========================================================
+# VARIABLE GROUPS FOR UNIT CONVERSIONS
+# =========================================================
+
+ICE_NUMBER_VARS = [
+    "NICE_IMC_MORR",
+    "NICE_IMM_MORR",
+    "NICE_DEP_MORR",
+    "NICE_CONT_MORR",
+    "QNICE",
+    "QNRAIN",
+    "QNSNOW",
+    "QNGRAUPEL",
+]
+
+HYDRO_VARS = [
+    "QCLOUD",
+    "QRAIN",
+    "QICE",
+    "QSNOW",
+    "QGRAUP",
+    "QHAIL",
+]
+
+RH_VARS = ["RHI_MORR", "RHW_MORR"]
+
+DUST_VARS = ["DUST_1", "DUST_2", "DUST_3", "DUST_4", "DUST_5"]
+
+# Extinction coefficient (EC) constants per dust bin: EC = sum_i (3 * dust_i * rho * C_i) / (4 * r_eff_i * rho_particle_i)
+# C_i, r_eff_i (um), rho_particle_i (kg/m3) per bin, spherical (SPH) vs non-spherical (NONSPH) assumption
+EC_SPH_COEFFS = [
+    (2.55, 0.51, 2500),
+    (2.22, 1.85, 2650),
+    (2.12, 5.0, 2650),
+    (2.07, 12.9, 2650),
+    (2.04, 28.6, 2650),
+]
+
+EC_NONSPH_COEFFS = [
+    (3.764661325, 0.51, 2500),
+    (2.858284521, 1.85, 2650),
+    (2.765756443, 5.0, 2650),
+    (2.720358049, 12.9, 2650),
+    (2.700040421, 28.6, 2650),
+]
+
+
+def compute_extinction_coefficient(dust_profiles, rho_profile, coeffs):
+    """
+    dust_profiles: list of 5 arrays (DUST_1..DUST_5), same shape as rho_profile
+    rho_profile: air density array (kg/m3), same shape
+    coeffs: list of 5 tuples (C_i, r_eff_i_um, rho_particle_i_kgm3)
+    Returns extinction coefficient in km-1.
+    """
+    ec = np.zeros_like(rho_profile, dtype="float64")
+    for dust_i, (c_i, r_eff_i, rho_particle_i) in zip(dust_profiles, coeffs):
+        ec = ec + (3.0 * dust_i * c_i) / (4.0 * r_eff_i * rho_particle_i)
+    return ec
+
+
+# =========================================================
 # MAIN COLLOCATION ENGINE
 # =========================================================
 def collocate_variables(
@@ -119,6 +178,7 @@ def collocate_variables(
     reference_date_str,
     wrf_variables,
     run_date=None,
+    domain="d01",
 ):
     halo = read_halo_file(halofilepath, reference_date_str)
 
@@ -139,6 +199,8 @@ def collocate_variables(
     output["lat"] = []
     output["lon"] = []
     output["z_lidar"] = []
+    output["EXT_SPH"] = []
+    output["EXT_NONSPH"] = []
 
     # group observation indices by WRF model hour
     unique_times = sorted(set(modeltime))
@@ -146,13 +208,13 @@ def collocate_variables(
     for wrf_time in unique_times:
 
         if run_date is None:
-               wrf_date = wrf_time.strftime("%Y-%m-%d")
+            wrf_date = wrf_time.strftime("%Y-%m-%d")
         else:
-               wrf_date = run_date
+            wrf_date = run_date
 
         wrf_file = (
             Path(modeldir)
-            / f"wrfout_d01_{wrf_date}_{wrf_time.strftime('%H_%M_%S')}"
+            / f"wrfout_{domain}_{wrf_date}_{wrf_time.strftime('%H_%M_%S')}"
         )
 
         print("Opening WRF file once:", wrf_file)
@@ -160,8 +222,9 @@ def collocate_variables(
         ncfile = Dataset(str(wrf_file))
 
         z_all = getvar(ncfile, "z")
+        rho_all = getvar(ncfile, "RHO")
 
-        # optional cache variables once per wrfout
+        # cache requested variables once per wrfout
         var_cache = {}
         for var in wrf_variables:
             var_cache[var] = getvar(ncfile, var)
@@ -171,10 +234,9 @@ def collocate_variables(
             if t == wrf_time
         ]
 
-
         halo_times_for_file = [
             converted_dates[i].strftime("%Y-%m-%d %H:%M:%S")
-        for i in indices
+            for i in indices
         ]
 
         print("----------------------------------------")
@@ -182,6 +244,10 @@ def collocate_variables(
         print(f"Number of HALO points: {len(indices)}")
         print(f"HALO time range: {halo_times_for_file[0]} → {halo_times_for_file[-1]}")
         print("----------------------------------------")
+
+        # cache per grid-cell: z_model, mcoordinates,
+        # and interpolated profiles per variable
+        cell_cache = {}
 
         for i in indices:
 
@@ -197,58 +263,92 @@ def collocate_variables(
                 as_int=True
             )
 
-            mcoordinates = xy_to_ll(
-                ncfile,
-                xy[0],
-                xy[1]
-            )
+            cell_key = (int(xy[0]), int(xy[1]))
 
-            z_model = z_all[:, xy[1], xy[0]].values
+            if cell_key not in cell_cache:
 
-            for var in wrf_variables:
+                mcoordinates = xy_to_ll(
+                    ncfile,
+                    xy[0],
+                    xy[1]
+                )
 
-                wrf_column = var_cache[var][:, xy[1], xy[0]]
+                z_model = z_all[:, xy[1], xy[0]].values
+                rho_column = rho_all[:, xy[1], xy[0]].values
 
-                interp_data = interp1d(
-                    wrf_column,
+                rho_interp = np.asarray(interp1d(
+                    rho_column,
                     z_model,
                     z_lidar
-                )
-                # Convert RH fractions to %
-                if var in ["RHI_MORR", "RHW_MORR"]:
-                  interp_data = interp_data * 100.0         
-                
-                ice_number_vars = [
-                    "NICE_IMC_MORR",
-                    "NICE_IMM_MORR",
-                    "NICE_DEP_MORR",
-                    "NICE_CONT_MORR",
-                    "QNICE",
-                    "QNRAIN",
-                    "QNSNOW"
-                    "QNGRAUPEL"
-                ]
-                if var in ice_number_vars:
-                   interp_data = interp_data * rho # #/m3
+                ))
 
-                hydro_vars = [
-                     "QCLOUD",
-                     "QRAIN",
-                     "QICE",
-                     "QSNOW",
-                     "QGRAUP",
-                     "QHAIL",
-                ]
-                if var in hydro_vars:
-                   interp_data = interp_data * rho * 1000 # g/m3
+                var_interp = {}
+                for var in wrf_variables:
+
+                    wrf_column = var_cache[var][:, xy[1], xy[0]].values
+
+                    interp_data = np.asarray(interp1d(
+                        wrf_column,
+                        z_model,
+                        z_lidar
+                    ))
+
+                    if var in RH_VARS:
+                        interp_data = interp_data * 100.0
+
+                    if var in ICE_NUMBER_VARS:
+                        interp_data = interp_data * rho_interp  # #/m3
+
+                    if var in HYDRO_VARS:
+                        interp_data = interp_data * rho_interp * 1000.0  # g/m3
+
+                    var_interp[var] = interp_data
+
+                ext_sph = None
+                ext_nonsph = None
+                if all(v in var_interp for v in DUST_VARS):
+                    dust_profiles = [var_interp[v] for v in DUST_VARS]
+                    ext_sph = compute_extinction_coefficient(
+                        dust_profiles, rho_interp, EC_SPH_COEFFS
+                    )
+                    ext_nonsph = compute_extinction_coefficient(
+                        dust_profiles, rho_interp, EC_NONSPH_COEFFS
+                    )
+
+                cell_cache[cell_key] = {
+                    "mcoordinates": mcoordinates,
+                    "z_model": z_model,
+                    "var_interp": var_interp,
+                    "ext_sph": ext_sph,
+                    "ext_nonsph": ext_nonsph,
+                }
+
+            cached = cell_cache[cell_key]
+            mcoordinates = cached["mcoordinates"]
+            z_model = cached["z_model"]
+            var_interp = cached["var_interp"]
+            ext_sph = cached["ext_sph"]
+            ext_nonsph = cached["ext_nonsph"]
+
+            for var in wrf_variables:
                 interp_data = mask_above_alt(
-                    interp_data,
+                    var_interp[var],
                     alti,
                     z_lidar,
                     z_model[0]
                 )
-
                 output[var].append(interp_data)
+
+            if ext_sph is not None:
+                output["EXT_SPH"].append(
+                    mask_above_alt(ext_sph, alti, z_lidar, z_model[0])
+                )
+                output["EXT_NONSPH"].append(
+                    mask_above_alt(ext_nonsph, alti, z_lidar, z_model[0])
+                )
+            else:
+                output["EXT_SPH"].append(np.full_like(z_lidar, np.nan))
+                output["EXT_NONSPH"].append(np.full_like(z_lidar, np.nan))
 
             output["time_datetime"].append(obs_time)
             output["time_timestamp"].append(obs_time.timestamp())
@@ -271,4 +371,5 @@ def collocate_variables(
             output[key] = np.array(output[key], dtype="float64")
         else:
             output[key] = np.array(output[key])
+
     return output

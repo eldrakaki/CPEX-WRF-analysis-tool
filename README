@@ -24,23 +24,25 @@ while maintaining compatibility with reduced WRF NetCDF files.
 CPEX_WRF_ANALYSIS/
 │
 ├── config/
-│   └── paths.py
+│   ├── paths.py
+│   └── cases.py
 │
 ├── functions/
 │   ├── wrf_halo_functions.py
-│   ├── io_utils.py
-│   ├── diagnostics.py
-│   └── plotting.py
+│   ├── dropsonde_functions.py
+│   └── io_utils.py
 │
 ├── scripts/
-│   ├── run_hydrometeor_analysis.py
-│   ├── run_rhi_analysis.py
-│   └── run_dust_analysis.py
+│   ├── create_halo_obs_zarr.py
+│   ├── collocate_WRF_to_HALO.py
+│   ├── analyze_profiles_from_zarr.py
+│   ├── collocate_WRF_to_dropsondes.py
+│   └── plot_dropsonde_all_models.py
 │
 ├── outputs/
-│   ├── npz/
 │   ├── zarr/
-│   └── figures/
+│   ├── figures/
+│   └── dropsondes/
 │
 └── logs/
 # Requirements
@@ -197,7 +199,7 @@ cd CPEX_WRF_ANALYSIS
 Run:
 
 ```bash
-python scripts/run_hydrometeor_analysis.py
+python scripts/collocate_WRF_to_HALO.py
 ```
 
 You only need to edit:

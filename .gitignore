@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+
+# Outputs
+outputs/
+
+# Logs
+logs/
+
+# Old files
+*_old.py
+*_old2.py
+scripts/reference
+
+scripts/README
+scripts/log.run_all_models_halo
+scripts/sanity_test.py
+#
+# Temporary files
+*.tmp

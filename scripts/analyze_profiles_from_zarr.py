@@ -1,20 +1,36 @@
 import sys
 from pathlib import Path
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+import argparse
 import numpy as np
 import pandas as pd
 import xarray as xr
 import matplotlib.pyplot as plt
-
 from config.paths import FIG_DIR
 from config.cases import FLIGHT_CASES, PROFILE_ANALYSIS_CASES
 
-
-ANALYSIS_NAME = "CPEX_20220909_ALL_MODELS"
-
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--analysis_name",
+    default="CPEX_20220909_ALL_MODELS",
+    help="Key in PROFILE_ANALYSIS_CASES (config/cases.py)",
+)
+parser.add_argument(
+    "--z_min",
+    type=float,
+    default=None,
+    help=(
+        "Optional minimum altitude (m) applied as an extra floor on the "
+        "EXT_SPH/EXT_NONSPH model extinction profiles before comparison. "
+        "Has no effect on obs (already masked at 1000 m in the obs Zarr) "
+        "or on RHI/RHW."
+    ),
+)
+args = parser.parse_args()
+ANALYSIS_NAME = args.analysis_name
+Z_MIN = args.z_min
 ANALYSIS = PROFILE_ANALYSIS_CASES[ANALYSIS_NAME]
 FLIGHT = FLIGHT_CASES[ANALYSIS["flight_case"]]
 
@@ -24,8 +40,16 @@ OBS_ZARR = FLIGHT["obs_zarr"]
 REGIONS = FLIGHT["regions"]
 MODEL_ZARRS = ANALYSIS["models"]
 
-OUTDIR = FIG_DIR / "profiles" / DATE
+OUTDIR = FIG_DIR / "profiles" / ANALYSIS_NAME / DATE
 OUTDIR.mkdir(parents=True, exist_ok=True)
+
+# =========================================================
+# FONT SIZES (profile plots)
+# =========================================================
+FONTSIZE_TITLE = 18
+FONTSIZE_LABEL = 18
+FONTSIZE_TICKS = 16
+FONTSIZE_LEGEND = 15
 
 
 def open_data():
@@ -113,6 +137,7 @@ def plot_mean_profiles(
     model_profiles,
     variable_label,
     region_name,
+    units="%",
     xlim=(0, 160),
 ):
     fig, ax = plt.subplots(figsize=(6, 10))
@@ -153,12 +178,18 @@ def plot_mean_profiles(
             alpha=0.18,
         )
 
-    ax.set_xlabel(f"{variable_label} [%]")
-    ax.set_ylabel("Altitude [km]")
-    ax.set_title(f"{variable_label} mean profile | {region_name} | {DATE}")
+    ax.set_xlabel(f"{variable_label} [{units}]", fontsize=FONTSIZE_LABEL)
+    ax.set_ylabel("Altitude [km]", fontsize=FONTSIZE_LABEL)
+    ax.set_title(
+        f"{variable_label} mean profile | {region_name} | {DATE}",
+        fontsize=FONTSIZE_TITLE,
+    )
     ax.set_xlim(*xlim)
     ax.grid(True)
-    ax.legend()
+
+    ax.tick_params(axis="both", labelsize=FONTSIZE_TICKS)
+
+    ax.legend(fontsize=FONTSIZE_LEGEND)
 
     fig.tight_layout()
 
@@ -175,13 +206,28 @@ def analyze_variable(
     obs_var,
     model_var,
     variable_label,
+    units="%",
+    xlim=(0, 160),
+    band_zmin=None,
+    band_zmax=5000,
+    band_label="0-5km",
+    apply_model_zmin=False,
 ):
     all_stats = []
 
-    for region_name, (start, end) in REGIONS.items():
+    # "ALL" pseudo-region: whole flight, no time slicing, run first
+    region_items = [("ALL", None)] + list(REGIONS.items())
+
+    for region_name, region_bounds in region_items:
+
         print(f"\nProcessing {variable_label} | {region_name}")
 
-        obs_region = select_region(obs, start, end)
+        if region_bounds is None:
+            obs_region = obs
+        else:
+            start, end = region_bounds
+            obs_region = select_region(obs, start, end)
+
         obs_da = obs_region[obs_var]
 
         obs_mean, obs_std = mean_std_profile(obs_da)
@@ -189,8 +235,17 @@ def analyze_variable(
         model_profiles = {}
 
         for model_label, model_ds in models.items():
-            model_region = select_region(model_ds, start, end)
+
+            if region_bounds is None:
+                model_region = model_ds
+            else:
+                start, end = region_bounds
+                model_region = select_region(model_ds, start, end)
+
             mod_da = model_region[model_var]
+
+            if apply_model_zmin and Z_MIN is not None:
+                mod_da = mod_da.where(mod_da["height"] >= Z_MIN)
 
             mod_mean, mod_std = mean_std_profile(mod_da)
 
@@ -211,14 +266,8 @@ def analyze_variable(
             )
             all_stats.append(stats_full)
 
-            if variable_label == "RHI":
-                obs_band = select_height_band(obs_da, 5000, 10000)
-                mod_band = select_height_band(mod_da, 5000, 10000)
-                band_label = "5-10km"
-            else:
-                obs_band = select_height_band(obs_da, None, 5000)
-                mod_band = select_height_band(mod_da, None, 5000)
-                band_label = "0-5km"
+            obs_band = select_height_band(obs_da, band_zmin, band_zmax)
+            mod_band = select_height_band(mod_da, band_zmin, band_zmax)
 
             stats_band = compute_stats(obs_band, mod_band)
             stats_band.update(
@@ -238,6 +287,8 @@ def analyze_variable(
             model_profiles=model_profiles,
             variable_label=variable_label,
             region_name=region_name,
+            units=units,
+            xlim=xlim,
         )
 
     stats_df = pd.DataFrame(all_stats)
@@ -261,6 +312,11 @@ def main():
         obs_var="RHI_obs",
         model_var="RHI_MORR",
         variable_label="RHI",
+        units="%",
+        xlim=(0, 160),
+        band_zmin=5000,
+        band_zmax=10000,
+        band_label="5-10km",
     )
 
     analyze_variable(
@@ -269,6 +325,39 @@ def main():
         obs_var="RHW_obs",
         model_var="RHW_MORR",
         variable_label="RHW",
+        units="%",
+        xlim=(0, 160),
+        band_zmin=None,
+        band_zmax=5000,
+        band_label="0-5km",
+    )
+
+    analyze_variable(
+        obs=obs,
+        models=models,
+        obs_var="extinction_obs",
+        model_var="EXT_SPH",
+        variable_label="EXT_SPH",
+        units="km-1",
+        xlim=(-0.5, 0.5),
+        band_zmin=None,
+        band_zmax=5000,
+        band_label="0-5km",
+        apply_model_zmin=True,
+    )
+
+    analyze_variable(
+        obs=obs,
+        models=models,
+        obs_var="extinction_obs",
+        model_var="EXT_NONSPH",
+        variable_label="EXT_NONSPH",
+        units="km-1",
+        xlim=(-0.5, 0.5),
+        band_zmin=None,
+        band_zmax=5000,
+        band_label="0-5km",
+        apply_model_zmin=True,
     )
 
 
