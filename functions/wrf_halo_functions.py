@@ -11,8 +11,17 @@ from wrf import (
     ll_to_xy,
     xy_to_ll,
     interp1d
+    default_fill
 )
-
+FILL_VALUE = default_fill(np.float64) 
+def _mask_fill(arr, fill=FILL_VALUE, rtol=1e-3):
+    """wrf.interp1d δεν κάνει extrapolation -- επιστρέφει fill_value
+    (~9.97e36) για σημεία εκτός του εύρους του z_model. Αν δεν
+    μετατραπεί σε NaN πριν από οποιονδήποτε πολλαπλασιασμό, το
+    fill_value^2 (π.χ. interp_data * rho_interp) υπερχειλίζει."""
+    arr = arr.copy()
+    arr[np.isclose(arr, fill, rtol=rtol)] = np.nan
+    return arr
 # =========================================================
 # DATE UTILITIES
 # =========================================================
@@ -281,7 +290,7 @@ def collocate_variables(
                     z_model,
                     z_lidar
                 ))
-
+                rho_interp = _mask_fill(rho_interp)
                 var_interp = {}
                 for var in wrf_variables:
 
@@ -292,7 +301,7 @@ def collocate_variables(
                         z_model,
                         z_lidar
                     ))
-
+                    interp_data = _mask_fill(interp_data)
                     if var in RH_VARS:
                         interp_data = interp_data * 100.0
 
